@@ -198,7 +198,7 @@ export async function publishStableRelease(env: Env): Promise<string> {
 	const stable: StableChannel = {
 		version: release.tag_name.replace(/^v/, ''),
 		date: release.published_at,
-		releaseNotesUrl: release.html_url,
+		releaseNotesUrl: `https://s2v.app/release/${encodeURIComponent(release.tag_name)}/`,
 		assets,
 	};
 
