@@ -93,6 +93,30 @@ export async function getRunArtifacts(
 	return data.artifacts;
 }
 
+// Sigstore bundles of the SLSA provenance attestations of a file. Answers 404 when it has none.
+export async function getAttestationBundles(
+	env: Env,
+	sha256: string,
+): Promise<unknown[]> {
+	const predicateType = encodeURIComponent('https://slsa.dev/provenance/v1');
+	const data = await apiJson<{ attestations: { bundle?: unknown }[] }>(
+		env,
+		`/repositories/${env.GITHUB_REPO_ID}/attestations/sha256:${sha256}?per_page=100&predicate_type=${predicateType}`,
+	);
+	const bundles: unknown[] = [];
+
+	for (const attestation of data.attestations) {
+		// A bundle given only as a link is not fetched.
+		if (attestation.bundle == null) {
+			throw new Error(`An attestation of ${sha256} has no inline bundle`);
+		}
+
+		bundles.push(attestation.bundle);
+	}
+
+	return bundles;
+}
+
 // Answers with a signed URL in the Location header, valid for about a minute.
 export async function getArtifactDownloadUrl(
 	env: Env,

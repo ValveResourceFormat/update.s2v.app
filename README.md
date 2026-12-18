@@ -16,11 +16,15 @@ release in the bucket, so serving the manifest does not depend on the GitHub API
 | ------------------------------------------- | ----------------------------------------------------------------------- |
 | `GET /v1/latest.json`                       | Latest stable release and published dev build, with per-platform assets |
 | `GET /v1/dev/{sha256}/{name}-{build}.{ext}` | That file of a kept dev build, which is what the manifest links to      |
+| `GET /v1/provenance/{sha256}.json`          | JSON array of the Sigstore attestation bundles of a published file      |
 | `POST /v1/publish`                          | Publishes a build, called by the CI workflow                            |
 | `POST /v1/publish-stable`                   | Stores the latest release, called by the release workflow               |
 
 Both publish routes take the job's GitHub Actions OIDC token in the `Authorization` header. `/v1/publish` takes the
 artifacts to publish as `{"artifactIds": [...]}`, from the run the token belongs to.
+
+Each asset of the manifest names its bundles in `provenance`. Publishing copies them from the GitHub attestations API
+and fails when a file has none; the client verifies them.
 
 The published build and the one it replaced are kept, so a client holding the previous manifest can still download.
 

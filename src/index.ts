@@ -1,8 +1,8 @@
 import {
-	DEV_FILES_PREFIX,
 	DEV_KEY,
-	DEV_PATH,
 	type DevRecord,
+	FILE_KEY_PATTERN,
+	FILES_PATH,
 	readJson,
 	STABLE_KEY,
 	type StableChannel,
@@ -17,7 +17,6 @@ const MANIFEST_PATH = '/v1/latest.json';
 const MANIFEST_EDGE_CACHE_CONTROL =
 	'max-age=86400, stale-while-revalidate=60, stale-if-error=604800';
 const MANIFEST_CACHE_CONTROL = 'public, no-cache';
-const DEV_FILE_PATTERN = /^[0-9a-f]{64}\/[\w.-]{1,128}$/;
 
 const HOME_URL = 'https://s2v.app/';
 
@@ -43,8 +42,8 @@ function jsonError(
 }
 
 // Not cached, since a file's path can be worked out from its build artifact before it is published.
-function devFileNotFound(): Response {
-	return jsonError(404, 'No such dev build file');
+function fileNotFound(): Response {
+	return jsonError(404, 'No such file');
 }
 
 async function handleManifest(env: Env): Promise<Response> {
@@ -71,7 +70,7 @@ async function handleManifest(env: Env): Promise<Response> {
 	});
 }
 
-function devFileHeaders(object: R2Object): Headers {
+function fileHeaders(object: R2Object): Headers {
 	const headers = new Headers(CORS_HEADERS);
 
 	// Content type, disposition and cache lifetime are stored with the file when it is published.
@@ -83,36 +82,34 @@ function devFileHeaders(object: R2Object): Headers {
 }
 
 // Range requests get the whole file, which the edge then caches and serves ranges from.
-async function handleDevFile(
+async function handleFile(
 	request: Request,
 	env: Env,
 	url: URL,
 ): Promise<Response> {
-	const path = url.pathname.slice(DEV_PATH.length);
+	const key = url.pathname.slice(FILES_PATH.length);
 
-	if (!DEV_FILE_PATTERN.test(path)) {
-		return devFileNotFound();
+	if (!FILE_KEY_PATTERN.test(key)) {
+		return fileNotFound();
 	}
-
-	const key = `${DEV_FILES_PREFIX}${path}`;
 
 	if (request.method === 'HEAD') {
 		const object = await env.BUILDS.head(key);
 
 		if (!object) {
-			return devFileNotFound();
+			return fileNotFound();
 		}
 
-		return new Response(null, { headers: devFileHeaders(object) });
+		return new Response(null, { headers: fileHeaders(object) });
 	}
 
 	const object = await env.BUILDS.get(key);
 
 	if (!object) {
-		return devFileNotFound();
+		return fileNotFound();
 	}
 
-	return new Response(object.body, { headers: devFileHeaders(object) });
+	return new Response(object.body, { headers: fileHeaders(object) });
 }
 
 function bearerToken(request: Request): string {
@@ -269,8 +266,8 @@ async function handleRequest(
 		return handleManifest(env);
 	}
 
-	if (path.startsWith(DEV_PATH)) {
-		return handleDevFile(request, env, url);
+	if (path.startsWith(FILES_PATH)) {
+		return handleFile(request, env, url);
 	}
 
 	return jsonError(404, 'Not found');

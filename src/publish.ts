@@ -1,17 +1,17 @@
 // Fills the bucket: the GUI files of a finished build, and the latest release when one changes.
 
 import {
-	DEV_FILE_CACHE_CONTROL,
-	DEV_FILES_PREFIX,
 	DEV_KEY,
-	DEV_PATH,
 	type DevChannel,
 	type DevRecord,
-	devFileKeys,
-	devFilePath,
+	devBuildKeys,
+	devFileKey,
+	FILE_CACHE_CONTROL,
+	fileUrl,
 	GUI_ASSETS,
 	type ManifestAsset,
 	numberedFileName,
+	provenanceKey,
 	readJson,
 	STABLE_KEY,
 	type StableChannel,
@@ -21,6 +21,7 @@ import { errorMessage } from './errors.ts';
 import {
 	type Artifact,
 	getArtifactDownloadUrl,
+	getAttestationBundles,
 	getLatestRelease,
 	getRunArtifacts,
 	getWorkflowRun,
@@ -30,6 +31,26 @@ import type { TrustedRun } from './oidc.ts';
 // Null for anything but a well-formed sha256.
 function parseDigest(digest: string | null | undefined): string | null {
 	return digest?.match(/^sha256:([0-9a-f]{64})$/)?.[1] ?? null;
+}
+
+// Stores the attestation bundles of a file and returns the URL they are served at.
+async function storeProvenance(env: Env, sha256: string): Promise<string> {
+	const bundles = await getAttestationBundles(env, sha256);
+
+	if (bundles.length === 0) {
+		throw new Error(`File ${sha256} has no attestation`);
+	}
+
+	const key = provenanceKey(sha256);
+
+	await env.BUILDS.put(key, JSON.stringify(bundles), {
+		httpMetadata: {
+			contentType: 'application/json',
+			cacheControl: FILE_CACHE_CONTROL,
+		},
+	});
+
+	return fileUrl(env, key);
 }
 
 async function copyArtifact(
@@ -42,6 +63,8 @@ async function copyArtifact(
 	if (sha256 === null) {
 		throw new Error(`Artifact ${artifact.name} has no sha256`);
 	}
+
+	const provenance = await storeProvenance(env, sha256);
 
 	// The signed URL is only valid for a minute, so it is requested right before the copy.
 	const url = await getArtifactDownloadUrl(env, artifact.id);
@@ -56,21 +79,17 @@ async function copyArtifact(
 	}
 
 	const fileName = numberedFileName(artifact.name, buildNumber);
-	const path = devFilePath(sha256, artifact.name, buildNumber);
+	const key = devFileKey(sha256, artifact.name, buildNumber);
 
 	// R2 checks the hash, so a truncated or altered download fails instead of being published.
-	const object = await env.BUILDS.put(
-		`${DEV_FILES_PREFIX}${path}`,
-		response.body,
-		{
-			sha256,
-			httpMetadata: {
-				contentType: 'application/octet-stream',
-				contentDisposition: `attachment; filename="${fileName}"`,
-				cacheControl: DEV_FILE_CACHE_CONTROL,
-			},
+	const object = await env.BUILDS.put(key, response.body, {
+		sha256,
+		httpMetadata: {
+			contentType: 'application/octet-stream',
+			contentDisposition: `attachment; filename="${fileName}"`,
+			cacheControl: FILE_CACHE_CONTROL,
 		},
-	);
+	});
 
 	if (object === null) {
 		throw new Error(`Storing ${fileName} failed`);
@@ -78,9 +97,10 @@ async function copyArtifact(
 
 	return {
 		name: artifact.name,
-		url: `${env.PUBLIC_ORIGIN}${DEV_PATH}${path}`,
+		url: fileUrl(env, key),
 		size: object.size,
 		sha256,
+		provenance,
 	};
 }
 
@@ -150,7 +170,7 @@ export async function publishDevBuild(
 
 	if (dropped) {
 		try {
-			await env.BUILDS.delete(devFileKeys(dropped));
+			await env.BUILDS.delete(devBuildKeys(dropped));
 		} catch (error) {
 			console.error(
 				`Removing build ${dropped.buildNumber} failed: ${errorMessage(error)}`,
@@ -185,6 +205,7 @@ export async function publishStableRelease(env: Env): Promise<string> {
 			url: asset.browser_download_url,
 			size: asset.size,
 			sha256,
+			provenance: await storeProvenance(env, sha256),
 		};
 	}
 
@@ -202,6 +223,7 @@ export async function publishStableRelease(env: Env): Promise<string> {
 		assets,
 	};
 
+	// Written after the bundle files, so it never names a file that is not there yet.
 	await writeJson(env, STABLE_KEY, stable);
 
 	return `Stored release ${stable.version}`;
