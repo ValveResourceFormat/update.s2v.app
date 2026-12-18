@@ -1,4 +1,5 @@
 import { errorMessage } from './errors.ts';
+import { snappyDecompress } from './snappy.ts';
 
 const API_BASE = 'https://api.github.com';
 const USER_AGENT =
@@ -93,25 +94,39 @@ export async function getRunArtifacts(
 	return data.artifacts;
 }
 
+// The API links each bundle as a snappy compressed file behind a signed URL, and does not always
+// include it in the response.
+async function downloadBundle(url: string): Promise<unknown> {
+	const response = await fetch(url, {
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+	});
+
+	if (!response.ok) {
+		await response.body?.cancel();
+
+		throw new Error(`Attestation bundle download returned ${response.status}`);
+	}
+
+	const compressed = new Uint8Array(await response.arrayBuffer());
+	const json = new TextDecoder().decode(snappyDecompress(compressed));
+
+	return JSON.parse(json);
+}
+
 // Sigstore bundles of the SLSA provenance attestations of a file. Answers 404 when it has none.
 export async function getAttestationBundles(
 	env: Env,
 	sha256: string,
 ): Promise<unknown[]> {
 	const predicateType = encodeURIComponent('https://slsa.dev/provenance/v1');
-	const data = await apiJson<{ attestations: { bundle?: unknown }[] }>(
+	const data = await apiJson<{ attestations: { bundle_url: string }[] }>(
 		env,
 		`/repositories/${env.GITHUB_REPO_ID}/attestations/sha256:${sha256}?per_page=100&predicate_type=${predicateType}`,
 	);
 	const bundles: unknown[] = [];
 
 	for (const attestation of data.attestations) {
-		// A bundle given only as a link is not fetched.
-		if (attestation.bundle == null) {
-			throw new Error(`An attestation of ${sha256} has no inline bundle`);
-		}
-
-		bundles.push(attestation.bundle);
+		bundles.push(await downloadBundle(attestation.bundle_url));
 	}
 
 	return bundles;
